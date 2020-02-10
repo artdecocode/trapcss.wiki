@@ -1,73 +1,82 @@
-_TrapCSS_ does not load external resources or execute `<script>` tags, so your HTML must be fully formed (or SSR'd). Alternatively, you can use [chrome-remote-interface](https://www.npmjs.com/package/chrome-remote-interface) and a local http server to get full `<script>` execution.
+TrapCSS is the fastest and the most efficient css cleaner as proved by the benchmark.
 
-[Here's a 35 line script](../tree/master/wiki/Performance/execution.js) which does exactly that:
+## Input
 
-```js
-import idio from '@idio/idio'
-import CDP from 'chrome-remote-interface'
-import { spawn } from 'child_process'
-import rqt from 'rqt'
-import trapcss from '../..'
+**test.html**
 
-(async () => {
-  const { app, url } = await idio({
-    static: {
-      use: true,
-      root: 'example/www',
-    },
-  })
-  const chrome = await new Promise((r) => {
-    const p = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      ['--remote-debugging-port=9222', '--headless'])
-    p.stderr.on('data', (d) => {
-      d = `${d}`
-      if (/listening/.test(d)) setTimeout(() => r(p), 1000)
-    })
-  })
-  try {
-    const client = await CDP()
-    const { Network, Page, Runtime } = client
-    await Network.enable()
-    await Page.enable()
-    await Page.navigate({ url })
-    await Page.loadEventFired()
-    const { result: { value: html } } = await Runtime.evaluate({
-      expression: 'document.documentElement.outerHTML',
-    })
-    const { result: { value: links } } = await Runtime.evaluate({
-      expression: `[...document.querySelectorAll("link[rel=stylesheet]")]
-        .map((el) => el.href)`,
-      returnByValue: true,
-    })
-    await client.close()
+- 18.8 KB minified
+- 502 dom nodes via `document.querySelectorAll("*").length`
 
-    await Promise.all(links.map(async href => {
-      const css = await rqt(href)
-      let start = +new Date()
+**styles.min.css**
 
-      const clean = trapcss({
-        css,
-        html,
-      })
+- 27.67 KB combined, optimized and minified via [clean-css](https://github.com/jakubpawlowicz/clean-css)
+- contents: Bootstrap's [reboot.css](https://github.com/twbs/bootstrap/blob/master/dist/css/bootstrap-reboot.css), an in-house flexbox grid, global layout, navbars, colors & page-specific styles. (the grid accounts for ~85% of this starting weight, lots of media queries & repetition)
 
-      console.log({
-        stylesheet: href,
-        cleanCss: clean.css,
-        elapsed: +new Date() - start,
-      })
-    }))
-  } catch (err) {
-    console.log(err)
-  } finally {
-    await app.destroy()
-    chrome.kill()
-  }
-})()
-```
+## Output
 
-```js
-{ stylesheet: 'http://localhost:5000/styles.css',
-  cleanCss: 'html{font-size: 10pt;}div{color: red;}',
-  elapsed: 20 }
-```
+<table>
+    <thead>
+        <tr>
+            <th></th>
+            <th>lib size w/deps</th>
+            <th>output size</th>
+            <th>reduction</th>
+            <th>time elapsed</th>
+            <th>unused bytes (test.html coverage)</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <th><strong>TrapCSS</strong></th>
+            <td>
+                58.4 KB<br>
+                6 Files, 2 Folders
+            </td>
+            <td>6.58 KB</td>
+            <td>76.15%</td>
+            <td>21 ms</td>
+            <td>575 / 8.5%</td>
+        </tr>
+        <tr>
+            <th><a href="https://github.com/uncss/uncss">UnCSS</a></th>
+            <td>
+                13.5 MB<br>
+                2,829 Files, 301 Folders
+            </td>
+            <td>6.72 KB</td>
+            <td>75.71%</td>
+            <td>385 ms</td>
+            <td>638 / 9.3%</td>
+        </tr>
+        <tr>
+            <th><a href="https://github.com/FullHuman/purgecss">Purgecss</a></th>
+            <td>
+                2.69 MB<br>
+                560 Files, 119 Folders
+            </td>
+            <td>8.01 KB</td>
+            <td>71.05%</td>
+            <td>88 ms</td>
+            <td>1,806 / 22.0%</td>
+        </tr>
+        <tr>
+            <th><a href="https://github.com/purifycss/purifycss">PurifyCSS</a></th>
+            <td>
+                3.46 MB<br>
+                792 Files, 207 Folders
+            </td>
+            <td>15.46 KB</td>
+            <td>44.34%</td>
+            <td>173 ms</td>
+            <td>9,440 / 59.6%</td>
+        </tr>
+    </tbody>
+</table>
 
+**Notes**
+
+- About 400 "unused bytes" are due to an explicit/shared whitelist, not an inability of the tools to detect/remove that CSS.
+- About 175 "unused bytes" are due to vendor-prefixed (-moz, -ms) properties & selectors that are inactive in Chrome, which is used for testing coverage.
+- Purgecss does not support attribute or complex selectors: [Issue #110](https://github.com/FullHuman/purgecss/issues/110).
+
+A full **[Stress Test](https://github.com/leeoniya/dropcss/tree/master/test/bench)** is also available.
